@@ -12,4 +12,4 @@ for init in "${NVM_DIR:-$HOME/.nvm}/nvm.sh" /root/.nvm/nvm.sh /home/rm/.nvm/nvm.
 done
 python3 - "$@" <<'VACANCIES_INSTALLER'
 '''
-(root/'scripts/releases/user-vacancies-install-v2.txt').write_text(header+source+'\nVACANCIES_INSTALLER\n')
+(root/'scripts/releases/user-vacancies-install-v3.txt').write_text(header+source+'\nVACANCIES_INSTALLER\n')

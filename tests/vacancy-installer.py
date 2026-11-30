@@ -1,7 +1,7 @@
 import importlib.util,json,tempfile,sys
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-source=(root/'scripts/releases/user-vacancies-install-v2.txt').read_text().split("<<'VACANCIES_INSTALLER'\n",1)[1].rsplit('\nVACANCIES_INSTALLER',1)[0]
+source=(root/'scripts/releases/user-vacancies-install-v3.txt').read_text().split("<<'VACANCIES_INSTALLER'\n",1)[1].rsplit('\nVACANCIES_INSTALLER',1)[0]
 namespace={'__name__':'test_installer'};exec(compile(source,'installer','exec'),namespace)
 # Existing production SEO navigation and code are preserved; repeated integration is stable.
 for repo in ['base','seo']:
@@ -21,10 +21,13 @@ with tempfile.TemporaryDirectory() as d:
   p=r/name;p.parent.mkdir(parents=True,exist_ok=True)
   if name=='src/api/index.ts':body=(root/'tests/fixtures/vacancies/router.fixture').read_text()
   elif name=='src/views/partials/sidebar.ejs':body=(root/'tests/fixtures/vacancies/sidebar.ejs').read_text()
+  elif name=='src/views/vacancies.ejs':body=(root/'tests/fixtures/vacancies/view-v2.fixture').read_text()
   elif name=='src/api/vacancies/report.ts':body=(root/'tests/fixtures/vacancies/report-v1.fixture').read_text()
   p.write_text(body)
- updates=namespace['changes'](r)
- assert 'ed183120-9442-49ef-bd84-2ee9a9be5cd7' in updates['src/api/vacancies/report.ts'][1]
+ for version in ['1','2']:
+  (r/'src/api/vacancies/report.ts').write_text((root/('tests/fixtures/vacancies/report-v'+version+'.fixture')).read_text())
+  updates=namespace['changes'](r)
+  assert 'f.hideDemo' in updates['src/api/vacancies/report.ts'][1]
  (r/'src/api/vacancies/report.ts').write_text('unknown changed report')
  try:namespace['changes'](r)
  except RuntimeError:pass

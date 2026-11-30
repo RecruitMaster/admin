@@ -15,14 +15,14 @@
 
 ## Установка через Raw и PowerShell
 
-Файл: `scripts/releases/user-vacancies-install-v2.txt`. Откройте его в GitHub под своим аккаунтом и нажмите Download raw file, сохраните в Downloads. Самодостаточный установщик не требует копирования исходников отдельно.
+Файл: `scripts/releases/user-vacancies-install-v3.txt`. Откройте его в GitHub под своим аккаунтом и нажмите Download raw file, сохраните в Downloads. Самодостаточный установщик не требует копирования исходников отдельно.
 
 ```powershell
-$file = Join-Path $env:USERPROFILE 'Downloads\user-vacancies-install-v2.txt'
+$file = Join-Path $env:USERPROFILE 'Downloads\user-vacancies-install-v3.txt'
 if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'Файл не найден' }
-scp $file root@89.108.113.137:/tmp/user-vacancies-install-v2.txt
+scp $file root@89.108.113.137:/tmp/user-vacancies-install-v3.txt
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка передачи' }
-ssh root@89.108.113.137 'bash /tmp/user-vacancies-install-v2.txt --check && bash /tmp/user-vacancies-install-v2.txt'
+ssh root@89.108.113.137 'bash /tmp/user-vacancies-install-v3.txt --check && bash /tmp/user-vacancies-install-v3.txt'
 if ($LASTEXITCODE -ne 0) { throw 'Установка остановлена: смотрите сообщение выше' }
 ```
 
@@ -46,3 +46,7 @@ PGlite запускает SQL на изолированном PostgreSQL-сов�
 ## Версия 2
 
 Из отчёта и общего количества исключена только демовакансия `ed183120-9442-49ef-bd84-2ee9a9be5cd7`. Другие вакансии с названием «Менеджер по подбору персонала» остаются. Сама вакансия, отклики и данные ATS не изменяются. Установщик v2 поддерживает исходную версию отчёта по точному SHA-256 и отказывается от неизвестного изменённого кода.
+
+## Версия 3: переключаемый фильтр демовакансий
+
+Галочка «Скрывать демовакансии “Менеджер по подбору персонала”» включена по умолчанию. Исключает все вакансии с этим точным названием без учёта регистра и пробелов по краям, а не один UUID. При снятии галочки возвращает все эти записи и их статистику в отчёт. Фильтр действует на строки, общий счётчик и пагинацию; сохраняется в URL и обычных ссылках страниц. Никакие данные ATS не удаляются. Установщик v3 допускает обновление известных исходников v1/v2 по контрольным суммам, сохраняет резервную копию и откат.

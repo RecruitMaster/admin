@@ -1,4 +1,12 @@
-export type VacancyFilters = { q: string; status: string; from: string; to: string; sort: string; page: number };
+export type VacancyFilters = {
+    q: string;
+    status: string;
+    from: string;
+    to: string;
+    sort: string;
+    page: number;
+    hideDemo: string;
+};
 const statuses = ['all', 'public', 'private', 'draft', 'archived'];
 const orders: Record<string, string> = {
     newest: 'v.created_at DESC,v.id DESC',
@@ -19,6 +27,10 @@ export function parseFilters(raw: Record<string, unknown>): VacancyFilters {
     const from = text('from'),
         to = text('to'),
         pageText = text('page', '1');
+    const demo = raw.hideDemo;
+    const hideDemo =
+        Array.isArray(demo) && demo.length === 2 && demo[0] === '0' && demo[1] === '1' ? '1' : text('hideDemo', '1');
+    if (!['0', '1'].includes(hideDemo)) throw Error('INVALID_FILTER');
     const validDate = (s: string) =>
         !s ||
         (/^\d{4}-\d{2}-\d{2}$/.test(s) &&
@@ -35,7 +47,7 @@ export function parseFilters(raw: Record<string, unknown>): VacancyFilters {
         !/^[1-9]\d{0,5}$/.test(pageText)
     )
         throw Error('INVALID_FILTER');
-    return { q, status, sort, from, to, page: Number(pageText) };
+    return { q, status, sort, from, to, page: Number(pageText), hideDemo };
 }
 export function vacancyQuery(f: VacancyFilters) {
     const args: unknown[] = [];
@@ -43,8 +55,8 @@ export function vacancyQuery(f: VacancyFilters) {
         args.push(value);
         return '$' + args.length;
     };
-    // Explicit demo record, excluded only from this administrative report.
-    const where: string[] = [`v.id <> ${bind('ed183120-9442-49ef-bd84-2ee9a9be5cd7')}::uuid`];
+    const where: string[] = [];
+    if (f.hideDemo === '1') where.push(`lower(btrim(v.position_name)) <> ${bind('менеджер по подбору персонала')}`);
     if (f.q) {
         const p = bind('%' + f.q.replace(/[\\%_]/g, '\\$&') + '%');
         where.push(

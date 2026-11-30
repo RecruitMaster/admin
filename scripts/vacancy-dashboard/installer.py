@@ -50,7 +50,8 @@ def changes(root):
         else:
             after=body
             if before is not None and before!=after:
-                allowed = name=='src/api/vacancies/report.ts' and hashlib.sha256(before.encode()).hexdigest()=='9f72c63aaa22e903ddf5a44832fd1e06fea20f229edbcdce5a901353c308f965'
+                allowed_hashes = {'src/api/vacancies/report.ts': ['9f72c63aaa22e903ddf5a44832fd1e06fea20f229edbcdce5a901353c308f965', 'e18b3fc38cd521106d0f620b2d8845e3fc24d766795ab157fd07f77b71f2da78'], 'src/views/vacancies.ejs': ['9dd8f61e50d95b5f609d5069b76862cffeb3d0a86030304e27d4420539a4b1e8']}
+                allowed = hashlib.sha256(before.encode()).hexdigest() in allowed_hashes.get(name, [])
                 if not allowed:raise RuntimeError('Existing dashboard file differs: '+name)
         result[name]=(before,after)
     return result
@@ -104,7 +105,7 @@ def main():
     updates=changes(root);schema(root);health()
     if sys.argv[1:]==['--check']:
         print('Preflight OK: source and database compatible. No changes or restarts.');return
-    if all(before==after for before,after in updates.values()) and (root/'dist/.vacancies-dashboard-v2').is_file():
+    if all(before==after for before,after in updates.values()) and (root/'dist/.vacancies-dashboard-v3').is_file():
         health(True);print('Already installed');return
     stage=Path(tempfile.mkdtemp(prefix='.vacancies-build-',dir=root.parent));backup=None;touched=False;moved=False
     try:
@@ -115,7 +116,7 @@ def main():
         run(['npm','run','build'],cwd=stage,timeout=600)
         for name in ['index.js','api/vacancies/report.js','api/vacancies/vacancies.route.js','views/vacancies.ejs']:
             if not (stage/'dist'/name).is_file():raise RuntimeError('Staged build incomplete')
-        (stage/'dist/.vacancies-dashboard-v2').write_text('v1\n')
+        (stage/'dist/.vacancies-dashboard-v3').write_text('v1\n')
         for file in [stage/'dist',*(stage/'dist').rglob('*')]:file.chmod(0o755 if file.is_dir() else 0o644)
         if identity()!=app:raise RuntimeError('Admin process changed during build')
         for name,(before,_) in updates.items():
