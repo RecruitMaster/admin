@@ -49,6 +49,7 @@ class App {
                 secret: SESSION_CONFIG.SECRET,
                 resave: false,
                 saveUninitialized: false,
+                rolling: SESSION_CONFIG.ROLLING,
                 cookie: {
                     secure: SESSION_CONFIG.SECURE,
                     httpOnly: true,
