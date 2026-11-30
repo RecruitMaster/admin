@@ -6,7 +6,7 @@ namespace={'__name__':'test_installer'};exec(compile(source,'installer','exec'),
 # Existing production SEO navigation and code are preserved; repeated integration is stable.
 for repo in ['base','seo']:
  for name in ['src/api/index.ts','src/views/partials/sidebar.ejs']:
-  before=(root/'tests/fixtures/vacancies'/('router.ts' if name.endswith('index.ts') else 'sidebar.ejs')).read_text()
+  before=(root/'tests/fixtures/vacancies'/('router.fixture' if name.endswith('index.ts') else 'sidebar.ejs')).read_text()
   if repo=='base':before='\n'.join(line for line in before.split('\n') if '/seo' not in line)
   after=namespace['integrate'](name,before)
   assert namespace['integrate'](name,after)==after
@@ -17,7 +17,7 @@ else:raise AssertionError('Unknown router accepted')
 # Simulate failed post-deploy health: original sources and complete dist must be restored.
 with tempfile.TemporaryDirectory() as d:
  r=Path(d)/'admin';r.mkdir();(r/'src/api').mkdir(parents=True);(r/'src/views/partials').mkdir(parents=True)
- for name in ['src/api/index.ts','src/views/partials/sidebar.ejs']:(r/name).write_text((root/'tests/fixtures/vacancies'/('router.ts' if name.endswith('index.ts') else 'sidebar.ejs')).read_text())
+ for name in ['src/api/index.ts','src/views/partials/sidebar.ejs']:(r/name).write_text((root/'tests/fixtures/vacancies'/('router.fixture' if name.endswith('index.ts') else 'sidebar.ejs')).read_text())
  (r/'package.json').write_text('{}');(r/'tsconfig.json').write_text('{}');(r/'node_modules').mkdir();(r/'dist').mkdir();(r/'dist/index.js').write_text('old build')
  originals={name:(r/name).read_text() for name in ['src/api/index.ts','src/views/partials/sidebar.ejs']}
  app={'root':str(r),'id':1,'name':'rm-admin','status':'online','uptime':1};restarts=[]
