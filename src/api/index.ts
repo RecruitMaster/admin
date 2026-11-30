@@ -1,3 +1,4 @@
+import vacancies from './vacancies/vacancies.route';
 import { Router } from 'express';
 import auth from './auth/auth.route';
 import users from './users/users.route';
@@ -21,5 +22,6 @@ router.use('/settings', checkSessionAndSetUser, setting);
 router.use('/main', checkSessionAndSetUser, main);
 router.use('/help', checkSessionAndSetUser, help);
 router.use('/users', checkSessionAndSetUser, users);
+router.use('/vacancies', checkSessionAndSetUser, vacancies);
 
 export default router;
