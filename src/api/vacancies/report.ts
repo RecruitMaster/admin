@@ -43,7 +43,8 @@ export function vacancyQuery(f: VacancyFilters) {
         args.push(value);
         return '$' + args.length;
     };
-    const where: string[] = [];
+    // Explicit demo record, excluded only from this administrative report.
+    const where: string[] = [`v.id <> ${bind('ed183120-9442-49ef-bd84-2ee9a9be5cd7')}::uuid`];
     if (f.q) {
         const p = bind('%' + f.q.replace(/[\\%_]/g, '\\$&') + '%');
         where.push(

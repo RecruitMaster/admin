@@ -10,6 +10,10 @@ const {PGlite}=require(process.env.PGLITE_MODULE || '@electric-sql/pglite');
  const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
  const owner=id(900);await db.query('INSERT INTO "user" VALUES($1,$2,$3,$4,$5)',[owner,'Иван','Иванов','test@example.invalid','Компания']);
  for(let n=1;n<=35;n++)await db.query('INSERT INTO vacancy VALUES($1,$2,$3,$4,$5,$6,$7)',[id(n),owner,n===3?'100%_оператор':'Вакансия '+n,n!==2,n===4?3:n===5?2:1,'2026-11-29T21:00:00Z',n===5?null:'2026-11-29T21:00:00Z']);
+ // Exclude only the exact demo UUID, never other vacancies sharing its title.
+ await db.query('INSERT INTO vacancy VALUES($1,$2,$3,true,1,$4,$4)',['ed183120-9442-49ef-bd84-2ee9a9be5cd7',owner,'Менеджер по подбору персонала','2026-11-29T21:00:00Z']);
+ await db.query('UPDATE vacancy SET position_name=$1 WHERE id=$2',['Менеджер по подбору персонала',id(35)]);
+ assert.equal((await loadReport({query:async(sql,args)=>(await db.query(sql,args)).rows},parseFilters({q:'Менеджер по подбору персонала'}))).total,1);
  // Repeated submissions by the same candidate count once. Pending and direct-profile submissions do not count.
  for(const [n,v,c,t] of [[1,id(1),id(101),'2026-11-30T01:00Z'],[2,id(1),id(101),'2026-11-30T02:00Z'],[3,id(1),id(102),null],[4,null,id(103),'2026-11-30T02:00Z'],[5,id(1),null,'2026-11-30T03:00Z']])await db.query('INSERT INTO external_application VALUES($1,$2,$3,$4)',[id(n+1000),v,c,t]);
  await db.query('INSERT INTO candidate_vacancy VALUES($1,$2),($3,$2),($4,$2)',[id(101),id(1),id(102),id(104)]);

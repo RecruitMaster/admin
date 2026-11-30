@@ -15,14 +15,14 @@
 
 ## Установка через Raw и PowerShell
 
-Файл: `scripts/releases/user-vacancies-install.txt`. Откройте его в GitHub под своим аккаунтом и нажмите Download raw file, сохраните в Downloads. Самодостаточный установщик не требует копирования исходников отдельно.
+Файл: `scripts/releases/user-vacancies-install-v2.txt`. Откройте его в GitHub под своим аккаунтом и нажмите Download raw file, сохраните в Downloads. Самодостаточный установщик не требует копирования исходников отдельно.
 
 ```powershell
-$file = Join-Path $env:USERPROFILE 'Downloads\user-vacancies-install.txt'
+$file = Join-Path $env:USERPROFILE 'Downloads\user-vacancies-install-v2.txt'
 if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'Файл не найден' }
-scp $file root@89.108.113.137:/tmp/user-vacancies-install.txt
+scp $file root@89.108.113.137:/tmp/user-vacancies-install-v2.txt
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка передачи' }
-ssh root@89.108.113.137 'bash /tmp/user-vacancies-install.txt --check && bash /tmp/user-vacancies-install.txt'
+ssh root@89.108.113.137 'bash /tmp/user-vacancies-install-v2.txt --check && bash /tmp/user-vacancies-install-v2.txt'
 if ($LASTEXITCODE -ne 0) { throw 'Установка остановлена: смотрите сообщение выше' }
 ```
 
@@ -42,3 +42,7 @@ python3 tests/vacancy-installer.py
 ```
 
 PGlite запускает SQL на изолированном PostgreSQL-совместимом движке: повторные заявки, черновики, заявки без вакансии, нулевые строки, все статусы, московские границы дат, поиск с `%`/`_`, SQL injection и пагинация. Браузерная проверка: аноним, обычная роль, заблокированный администратор, ошибочные фильтры, сохранение фильтров в пагинации, HTML-экранирование, таблица на мобильном экране и 503 при отказе БД. Установщик проверяется на варианте с SEO, повторной интеграции, неизвестном контексте и откате после неуспешной health-проверки.
+
+## Версия 2
+
+Из отчёта и общего количества исключена только демовакансия `ed183120-9442-49ef-bd84-2ee9a9be5cd7`. Другие вакансии с названием «Менеджер по подбору персонала» остаются. Сама вакансия, отклики и данные ATS не изменяются. Установщик v2 поддерживает исходную версию отчёта по точному SHA-256 и отказывается от неизвестного изменённого кода.
