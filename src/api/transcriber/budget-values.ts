@@ -25,6 +25,15 @@ export function formatCreditsFromUsdMicros(micros: number): string {
     return fraction ? `${whole}.${fraction}` : String(whole);
 }
 
+/** Read-only balances round to tenths; editable limits must use the exact formatter above. */
+export function formatCreditBalanceFromUsdMicros(micros: number): string {
+    if (!Number.isSafeInteger(micros) || micros < 0) return '—';
+    const tenths = (BigInt(micros) + 10_000n) / 20_000n;
+    const whole = tenths / 10n;
+    const fraction = tenths % 10n;
+    return fraction ? `${whole}.${fraction}` : String(whole);
+}
+
 export function parseCreditsToUsdMicros(value: string): number | null {
     if (typeof value !== 'string') return null;
     const match = /^(\d{1,5})(?:[.,](\d{0,6}))?$/.exec(value.trim());

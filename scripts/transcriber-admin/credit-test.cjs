@@ -12,7 +12,7 @@ require.cache[databaseModule] = { id: databaseModule, filename: databaseModule, 
 const { TranscriberBudgetController } = require('../../dist/api/transcriber/controller');
 const { transcriberBudgetRouter } = require('../../dist/api/transcriber/route');
 const { BudgetError, TranscriberBudgetService } = require('../../dist/api/transcriber/budget.service');
-const { formatBudgetUsd, parseBudgetUsd, formatCreditsFromUsdMicros, parseCreditsToUsdMicros } =
+const { formatBudgetUsd, parseBudgetUsd, formatCreditBalanceFromUsdMicros, formatCreditsFromUsdMicros, parseCreditsToUsdMicros } =
     require('../../dist/api/transcriber/budget-values');
 const { checkSessionAndSetUser } = require('../../dist/api/auth/auth.middleware');
 
@@ -26,6 +26,14 @@ function testConversions() {
     assert.equal(parseCreditsToUsdMicros('50000'), 10000000000);
     assert.equal(formatCreditsFromUsdMicros(10000000000), '50000');
     assert.equal(formatCreditsFromUsdMicros(Number.MAX_SAFE_INTEGER), '45035996273.704955');
+    assert.equal(formatCreditBalanceFromUsdMicros(995000), '5', '4.975 credits round to 5');
+    assert.equal(formatCreditBalanceFromUsdMicros(988000), '4.9', '4.94 credits round to 4.9');
+    assert.equal(formatCreditBalanceFromUsdMicros(989999), '4.9', '4.949995 credits stay below the midpoint');
+    assert.equal(formatCreditBalanceFromUsdMicros(990000), '5', '4.95 credits round up');
+    assert.equal(formatCreditBalanceFromUsdMicros(9999), '0');
+    assert.equal(formatCreditBalanceFromUsdMicros(10000), '0.1');
+    assert.equal(formatCreditBalanceFromUsdMicros(0), '0');
+    assert.equal(formatCreditBalanceFromUsdMicros(Number.MAX_SAFE_INTEGER), '45035996273.7');
     for (const value of [undefined, null, [], ['25'], 25, '', '-1', '+1', '1e2', 'NaN',
         '0.000001', '0.000006', '25.0000000', '50000.000005', '50001', '100000']) {
         assert.equal(parseCreditsToUsdMicros(value), null, 'Invalid credit amount: ' + JSON.stringify(value));
@@ -34,8 +42,10 @@ function testConversions() {
         assert.equal(parseCreditsToUsdMicros(formatCreditsFromUsdMicros(micros)), micros);
         assert.equal(parseBudgetUsd(formatBudgetUsd(micros)), micros, 'Existing USD service parsing is unchanged');
     }
-    for (const value of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
+    for (const value of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
         assert.equal(formatCreditsFromUsdMicros(value), '—');
+        assert.equal(formatCreditBalanceFromUsdMicros(value), '—');
+    }
     console.log('Exact credit conversion passed: purchasing power, fractions, safe large usage and invalid precision.');
 }
 
@@ -47,18 +57,19 @@ async function main() {
     let saveError = null;
     const revision = 'a'.repeat(64);
     const uid = '11111111-1111-4111-8111-111111111111';
+    let amounts = { globalMonthlyUsdMicros: 5000000, defaultUserMonthlyUsdMicros: 0,
+        globalUsedUsdMicros: 72000, personalLimitUsdMicros: 1000000 };
     const budgets = {
         async getConfig() {
             reads++;
             if (blocked) throw new BudgetError(403, 'Доступ запрещён');
-            return { revision, globalMonthlyUsdMicros: 5000000, defaultUserMonthlyUsdMicros: 0,
-                globalUsedUsdMicros: 72000, month: '2026-12-01' };
+            return { revision, ...amounts, month: '2026-12-01' };
         },
         async users() {
             reads++;
             return [{ id: uid, name: '<img src=x onerror=alert(1)>', surname: 'Тест',
-                email: 'test+<script>@example.invalid', overrideMicros: 1000000,
-                usedUsdMicros: 72000, effectiveLimitUsdMicros: 1000000 }];
+                email: 'test+<script>@example.invalid', overrideMicros: amounts.personalLimitUsdMicros,
+                usedUsdMicros: 72000, effectiveLimitUsdMicros: amounts.personalLimitUsdMicros }];
         },
         async saveGlobal(id, body) { if (saveError) throw saveError; saves.push({ kind: 'global', id, body }); },
         async saveUser(id, body) { if (saveError) throw saveError; saves.push({ kind: 'user', id, body }); },
@@ -126,9 +137,10 @@ async function main() {
         assert.ok(/name="globalCredits"[^>]*value="25"/.test(html));
         assert.ok(/name="defaultCredits"[^>]*value="0"/.test(html));
         assert.ok(/name="monthlyCredits"[^>]*value="5"/.test(html));
-        assert.ok(html.includes('0.36 кредитов'));
-        assert.ok(html.includes('24.64 кредитов'));
-        assert.ok(html.includes('4.64 кредитов'));
+        assert.ok(html.includes('0.4 кредитов'));
+        assert.ok(html.includes('24.6 кредитов'));
+        assert.ok(html.includes('4.6 кредитов'));
+        assert.ok(!/\d+\.\d{2,}\s+кредитов/.test(html));
         assert.ok(html.includes('календарный месяц по UTC'));
         assert.ok(html.includes('Ноль запрещает новые расшифровки'));
         const settingsContent = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)[1];
@@ -153,6 +165,7 @@ async function main() {
                     assert.equal(await page.locator('input[name=globalCredits]').inputValue(), '25');
                     assert.equal(await page.locator('input[name=defaultCredits]').inputValue(), '0');
                     assert.equal(await page.locator('input[name=monthlyCredits]').inputValue(), '5');
+                    assert.ok(!(await page.locator('main').innerText()).match(/\d+\.\d{2,}\s+кредитов/));
                     const layout = await page.evaluate(() => ({ viewport: innerWidth,
                         document: document.documentElement.scrollWidth,
                         overflowing: Array.from(document.querySelectorAll('main *')).filter(el => el.getBoundingClientRect().right > innerWidth + 1).map(el => el.tagName + ':' + el.className).slice(0, 8) }));
@@ -323,6 +336,34 @@ async function main() {
         assert.ok(forbidden.includes('Доступ запрещён'));
         assert.ok(!forbidden.includes('name="globalCredits"'));
         assert.equal(saves.length, 4);
+        blocked = false;
+        saveError = null;
+        amounts = { globalMonthlyUsdMicros: 995000, defaultUserMonthlyUsdMicros: 988000,
+            globalUsedUsdMicros: 1000, personalLimitUsdMicros: 987654 };
+        response = await request();
+        assert.equal(response.status, 200);
+        const preciseHtml = await response.text();
+        const inputValue = name => preciseHtml.match(new RegExp(`name="${name}"[^>]*value="([^"]*)"`))[1];
+        assert.equal(inputValue('globalCredits'), '4.975');
+        assert.equal(inputValue('defaultCredits'), '4.94');
+        assert.equal(inputValue('monthlyCredits'), '4.93827');
+        assert.ok(preciseHtml.includes('<strong>5 кредитов</strong>'));
+        assert.ok(preciseHtml.includes('<strong>4.9 кредитов</strong>'));
+        assert.ok(!/\d+\.\d{2,}\s+кредитов/.test(preciseHtml));
+        response = await request('/settings/transcriber/global', {
+            csrf: inputValue('csrf'), revision: inputValue('revision'),
+            globalCredits: inputValue('globalCredits'), defaultCredits: inputValue('defaultCredits'),
+        }, trusted);
+        assert.equal(response.status, 303);
+        assert.equal(parseBudgetUsd(saves[4].body.globalUsd), amounts.globalMonthlyUsdMicros);
+        assert.equal(parseBudgetUsd(saves[4].body.defaultUsd), amounts.defaultUserMonthlyUsdMicros);
+        response = await request('/settings/transcriber/user', {
+            csrf: inputValue('csrf'), revision: inputValue('revision'),
+            userId: inputValue('userId'), monthlyCredits: inputValue('monthlyCredits'),
+        }, trusted);
+        assert.equal(response.status, 303);
+        assert.equal(parseBudgetUsd(saves[5].body.monthlyUsd), amounts.personalLimitUsdMicros);
+        console.log('Rounded balances passed: one decimal in read-only amounts; untouched global/default/personal forms preserve exact USD budgets.');
         console.log('Credit HTTP integration passed: exact USD storage, legacy-form rejection without writes, reset, role-8 guard, CSRF/origin, escaped output, stale conflicts and safe failures.');
     } finally { await new Promise(resolve => server.close(resolve)); }
 }

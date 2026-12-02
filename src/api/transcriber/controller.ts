@@ -3,7 +3,7 @@ import { Request, Response } from 'express';
 import AppDataSource from '@/config/database';
 import { BudgetError, TranscriberBudgetService } from './budget.service';
 import type { TranscriberBudgetConfig } from './budget.service';
-import { formatBudgetUsd, formatCreditsFromUsdMicros, parseCreditsToUsdMicros } from './budget-values';
+import { formatBudgetUsd, formatCreditBalanceFromUsdMicros, formatCreditsFromUsdMicros, parseCreditsToUsdMicros } from './budget-values';
 
 declare module 'express-session' {
     interface SessionData { transcriberBudgetToken?: string; }
@@ -81,6 +81,7 @@ export class TranscriberBudgetController {
         return res.status(status).render('settings-transcriber', {
             config, users, q, error, saved: !error && req.query.saved === '1',
             csrf: req.session.transcriberBudgetToken, credits: formatCreditsFromUsdMicros,
+            creditBalance: formatCreditBalanceFromUsdMicros,
         });
     }
 

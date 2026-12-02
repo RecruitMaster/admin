@@ -16,8 +16,8 @@
                 <section class="card shadow mb-4" aria-labelledby="budget-heading">
                     <div class="card-header"><h2 id="budget-heading" class="h5 mb-0">Общий месячный лимит</h2></div>
                     <div class="card-body">
-                        <p>Использовано за <%= config.month %>: <strong><%= credits(config.globalUsedUsdMicros) %> кредитов</strong> из <%= credits(config.globalMonthlyUsdMicros) %> кредитов.
-                            Осталось: <strong><%= credits(Math.max(0, config.globalMonthlyUsdMicros - config.globalUsedUsdMicros)) %> кредитов</strong>.</p>
+                        <p>Использовано за <%= config.month %>: <strong><%= creditBalance(config.globalUsedUsdMicros) %> кредитов</strong> из <%= creditBalance(config.globalMonthlyUsdMicros) %> кредитов.
+                            Осталось: <strong><%= creditBalance(Math.max(0, config.globalMonthlyUsdMicros - config.globalUsedUsdMicros)) %> кредитов</strong>.</p>
                         <form method="post" action="/settings/transcriber/global">
                             <input type="hidden" name="csrf" value="<%= csrf %>">
                             <input type="hidden" name="revision" value="<%= config.revision %>">
@@ -54,10 +54,10 @@
                             <div class="border rounded p-3 mb-3">
                                 <h3 class="h6"><%= [person.surname, person.name].filter(Boolean).join(' ') || 'Рекрутер' %></h3>
                                 <p class="small mb-2"><%= person.email || '' %> <span class="text-muted">(<%= person.id %>)</span></p>
-                                <p class="small mb-2">Использовано за месяц: <strong><%= credits(person.usedUsdMicros) %> кредитов</strong>.
-                                    Действующий личный лимит: <strong><%= credits(person.effectiveLimitUsdMicros) %> кредитов</strong>
+                                <p class="small mb-2">Использовано за месяц: <strong><%= creditBalance(person.usedUsdMicros) %> кредитов</strong>.
+                                    Действующий личный лимит: <strong><%= creditBalance(person.effectiveLimitUsdMicros) %> кредитов</strong>
                                     <%= person.overrideMicros === null ? '(по умолчанию)' : '(индивидуальный)' %>.
-                                    Осталось по личному лимиту: <strong><%= credits(Math.max(0, person.effectiveLimitUsdMicros - person.usedUsdMicros)) %> кредитов</strong>.</p>
+                                    Осталось по личному лимиту: <strong><%= creditBalance(Math.max(0, person.effectiveLimitUsdMicros - person.usedUsdMicros)) %> кредитов</strong>.</p>
                                 <form method="post" action="/settings/transcriber/user">
                                     <input type="hidden" name="csrf" value="<%= csrf %>">
                                     <input type="hidden" name="revision" value="<%= config.revision %>">
