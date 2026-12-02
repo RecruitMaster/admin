@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><%- include('partials/head') %></head>
+<body>
+<div id="page-top"><div id="wrapper">
+    <%- include('partials/sidebar') %>
+    <div id="content-wrapper" class="d-flex flex-column">
+        <div id="content">
+            <%- include('partials/header') %>
+            <main class="container-fluid">
+                <h1 class="h3 mb-3 text-gray-800">AI-транскрибатор</h1>
+                <p>Лимиты расчётных расходов на расшифровку записей. Суммы в USD, месяц по UTC.</p>
+                <% if (error) { %><div class="alert alert-danger" role="alert"><%= error %> <a href="/settings/transcriber">Обновить настройки</a></div><% } %>
+                <% if (saved) { %><div class="alert alert-success" role="status">Лимиты сохранены. Обновите вкладку транскрибатора в ATS.</div><% } %>
+                <% if (config) { %>
+                <section class="card shadow mb-4" aria-labelledby="budget-heading">
+                    <div class="card-header"><h2 id="budget-heading" class="h5 mb-0">Общий бюджет</h2></div>
+                    <div class="card-body">
+                        <p>Учтено за <%= config.month %>: <strong>$<%= money(config.globalUsedUsdMicros) %></strong> из $<%= money(config.globalMonthlyUsdMicros) %>.
+                            Осталось: <strong>$<%= money(Math.max(0, config.globalMonthlyUsdMicros - config.globalUsedUsdMicros)) %></strong>.</p>
+                        <form method="post" action="/settings/transcriber/global">
+                            <input type="hidden" name="csrf" value="<%= csrf %>">
+                            <input type="hidden" name="revision" value="<%= config.revision %>">
+                            <div class="row">
+                                <div class="form-group col-md-6">
+                                    <label for="tr-global-budget">Общий бюджет, USD в месяц</label>
+                                    <input id="tr-global-budget" name="globalUsd" class="form-control" type="text" inputmode="decimal" required maxlength="12" value="<%= money(config.globalMonthlyUsdMicros) %>">
+                                    <small class="form-text text-muted">Суммарный потолок для всех рекрутеров.</small>
+                                </div>
+                                <div class="form-group col-md-6">
+                                    <label for="tr-default-budget">Лимит пользователя по умолчанию, USD в месяц</label>
+                                    <input id="tr-default-budget" name="defaultUsd" class="form-control" type="text" inputmode="decimal" required maxlength="12" value="<%= money(config.defaultUserMonthlyUsdMicros) %>">
+                                    <small class="form-text text-muted">Применяется, если нет индивидуального лимита.</small>
+                                </div>
+                            </div>
+                            <button class="btn btn-primary" type="submit">Сохранить общие лимиты</button>
+                        </form>
+                        <p class="small text-muted mt-3 mb-0">Ноль запрещает новые платные расшифровки. Сохранение аудио и просмотр готового текста остаются доступны. Индивидуальный лимит заменяет значение по умолчанию, общий бюджет действует всегда.</p>
+                    </div>
+                </section>
+                <section class="card shadow mb-4" aria-labelledby="users-heading">
+                    <div class="card-header"><h2 id="users-heading" class="h5 mb-0">Индивидуальные лимиты</h2></div>
+                    <div class="card-body">
+                        <form method="get" action="/settings/transcriber" class="mb-3">
+                            <label for="tr-user-search">Найти рекрутера по имени или email</label>
+                            <div class="input-group">
+                                <input id="tr-user-search" type="search" name="q" value="<%= q %>" maxlength="100" class="form-control" placeholder="Имя или email для входа">
+                                <div class="input-group-append"><button class="btn btn-outline-primary" type="submit">Найти</button></div>
+                            </div>
+                            <small class="text-muted">До 50 активных аккаунтов. Уточните поиск, если нужного нет в списке.</small>
+                        </form>
+                        <% if (!users.length) { %><p>Рекрутеры не найдены.</p><% } %>
+                        <% users.forEach(function(person) { %>
+                            <div class="border rounded p-3 mb-3">
+                                <h3 class="h6"><%= [person.surname, person.name].filter(Boolean).join(' ') || 'Рекрутер' %></h3>
+                                <p class="small mb-2"><%= person.email || '' %> <span class="text-muted">(<%= person.id %>)</span></p>
+                                <p class="small mb-2">Учтено за месяц: <strong>$<%= money(person.usedUsdMicros) %></strong>.
+                                    Действующий личный лимит: <strong>$<%= money(person.effectiveLimitUsdMicros) %></strong>
+                                    <%= person.overrideMicros === null ? '(по умолчанию)' : '(индивидуальный)' %>.</p>
+                                <form method="post" action="/settings/transcriber/user">
+                                    <input type="hidden" name="csrf" value="<%= csrf %>">
+                                    <input type="hidden" name="revision" value="<%= config.revision %>">
+                                    <input type="hidden" name="userId" value="<%= person.id %>">
+                                    <input type="hidden" name="q" value="<%= q %>">
+                                    <div class="form-row align-items-end">
+                                        <div class="form-group col-md-4 mb-md-0">
+                                            <label for="tr-limit-<%= person.id %>">Индивидуальный лимит, USD в месяц</label>
+                                            <input id="tr-limit-<%= person.id %>" name="monthlyUsd" type="text" inputmode="decimal" required maxlength="12" class="form-control" value="<%= money(person.effectiveLimitUsdMicros) %>">
+                                        </div>
+                                        <div class="col-md-auto mt-2"><button type="submit" class="btn btn-primary">Сохранить лимит</button></div>
+                                        <% if (person.overrideMicros !== null) { %><div class="col-md-auto mt-2"><button type="submit" name="reset" value="1" class="btn btn-outline-secondary">Вернуть по умолчанию</button></div><% } %>
+                                    </div>
+                                </form>
+                            </div>
+                        <% }); %>
+                        <p class="small text-muted mb-0">В расходах учтены зарезервированные суммы. Оценка зависит от длительности записи и режима; фактические списания смотрите в OpenAI. Изменение лимита не обнуляет расходы за месяц.</p>
+                    </div>
+                </section>
+                <% } %>
+            </main>
+        </div>
+        <%- include('partials/footer') %>
+    </div>
+</div></div>
+<%- include('modals/logout') %>
+<%- include('partials/script-utils') %>
+</body>
+</html>
