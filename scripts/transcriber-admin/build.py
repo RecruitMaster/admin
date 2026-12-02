@@ -19,7 +19,7 @@ for init in "${NVM_DIR:-$HOME/.nvm}/nvm.sh" /root/.nvm/nvm.sh /home/rm/.nvm/nvm.
 done
 python3 - "$@" <<'ADMIN_TRANSCRIBER'
 '''
-output = root/'scripts/releases/transcriber-admin-install.txt'
+output = root/'scripts/releases/transcriber-admin-install-v2.txt'
 output.parent.mkdir(parents=True, exist_ok=True)
 output.write_text(header + source + '\nADMIN_TRANSCRIBER\n')
 print('Built ' + str(output.relative_to(root)))

@@ -43,6 +43,10 @@ export class TranscriberBudgetController {
     private headers(res: Response): void {
         res.set('Cache-Control', 'no-store');
         res.set('X-Robots-Tag', 'noindex, nofollow');
+        // Helmet defaults to no-referrer, which makes native browser form POSTs
+        // send Origin: null. Same-origin preserves our strict CSRF origin check
+        // without sending referrer information to external sites.
+        res.set('Referrer-Policy', 'same-origin');
     }
 
     private async render(req: Request, res: Response, failure?: unknown) {

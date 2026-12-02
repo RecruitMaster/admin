@@ -145,6 +145,41 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.app/'src/keep.ts').read_text(), '// concurrent change\n')
         self.assertFalse(any(c[:1] == ['pm2'] for c in self.calls))
 
+    def test_exact_v1_controller_upgrade_and_check_only(self):
+        for name, body in self.payload.items():
+            file = self.app/name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            if name in installer.INTEGRATIONS or name == 'src/api/transcriber/controller.ts':
+                file.write_bytes(subprocess.check_output(['git', 'show', '21598d789f3a12bb9819b40b7de970ee8d0a3a37:' + name], cwd=root))
+            else:
+                file.write_text(body)
+        controller = self.app/'src/api/transcriber/controller.ts'
+        self.payload['src/api/transcriber/controller.ts'] = (root/'src/api/transcriber/controller.ts').read_text()
+        self.assertIn("res.set('Referrer-Policy', 'same-origin');", self.payload['src/api/transcriber/controller.ts'])
+        (self.app/'dist/.transcriber-admin-v1').write_text('v1\n')
+        before = installer.fingerprint(self.app)
+        self.invoke(True)
+        self.assertEqual(installer.fingerprint(self.app), before)
+        self.assertEqual(self.calls, [])
+        changes = installer.changes(self.app)
+        self.assertEqual([name for name, (old, new) in changes.items() if old != new], ['src/api/transcriber/controller.ts'])
+        self.invoke()
+        self.assertEqual(controller.read_text(), self.payload['src/api/transcriber/controller.ts'])
+        self.assertTrue((self.app/'dist/.transcriber-admin-v2').is_file())
+        self.calls.clear()
+        self.invoke()
+        self.assertEqual(self.calls, [])
+
+    def test_modified_v1_controller_upgrade_is_refused(self):
+        file = self.app/'src/api/transcriber/controller.ts'
+        file.parent.mkdir(parents=True, exist_ok=True)
+        old = subprocess.check_output(['git', 'show', '21598d789f3a12bb9819b40b7de970ee8d0a3a37:src/api/transcriber/controller.ts'], cwd=root)
+        file.write_bytes(old + b'\n// unreviewed local change\n')
+        with self.assertRaisesRegex(RuntimeError, 'Existing dashboard file differs'):
+            self.invoke(True)
+        self.assertEqual(file.read_bytes(), old + b'\n// unreviewed local change\n')
+        self.assertEqual(self.calls, [])
+
     def test_unreviewed_newfile_collision_is_not_overwritten(self):
         file = self.app/'src/api/transcriber/controller.ts'
         file.parent.mkdir(parents=True, exist_ok=True)
