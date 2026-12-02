@@ -3,7 +3,7 @@ import { Request, Response } from 'express';
 import AppDataSource from '@/config/database';
 import { BudgetError, TranscriberBudgetService } from './budget.service';
 import type { TranscriberBudgetConfig } from './budget.service';
-import { formatBudgetUsd } from './budget-values';
+import { formatBudgetUsd, formatCreditsFromUsdMicros, parseCreditsToUsdMicros } from './budget-values';
 
 declare module 'express-session' {
     interface SessionData { transcriberBudgetToken?: string; }
@@ -14,6 +14,16 @@ const ORIGIN = 'https://admin.recruitmaster.net';
 function text(value: unknown): string {
     if (typeof value !== 'string') throw new BudgetError(400, 'Проверьте поля формы.');
     return value;
+}
+function creditsAsUsd(value: unknown): string {
+    const micros = parseCreditsToUsdMicros(text(value));
+    if (micros === null) throw new BudgetError(400,
+        'Введите лимит от 0 до 50 000 кредитов с шагом 0,000005.');
+    return formatBudgetUsd(micros);
+}
+function rejectLegacyUsdFields(body: Request['body']): void {
+    if (['globalUsd', 'defaultUsd', 'monthlyUsd'].some(key => Object.prototype.hasOwnProperty.call(body ?? {}, key)))
+        throw new BudgetError(400, 'Форма устарела. Обновите настройки и введите лимиты в кредитах.');
 }
 function adminId(req: Request): string {
     if (!req.session.user?.id) throw new BudgetError(403, 'Нет доступа к настройкам транскрибатора.');
@@ -70,7 +80,7 @@ export class TranscriberBudgetController {
         if (!req.session.transcriberBudgetToken) req.session.transcriberBudgetToken = randomBytes(32).toString('hex');
         return res.status(status).render('settings-transcriber', {
             config, users, q, error, saved: !error && req.query.saved === '1',
-            csrf: req.session.transcriberBudgetToken, money: formatBudgetUsd,
+            csrf: req.session.transcriberBudgetToken, credits: formatCreditsFromUsdMicros,
         });
     }
 
@@ -80,9 +90,10 @@ export class TranscriberBudgetController {
         this.headers(res);
         try {
             checkBudgetCsrf(req);
+            rejectLegacyUsdFields(req.body);
             await this.budgets.saveGlobal(adminId(req), {
-                revision: text(req.body.revision), globalUsd: text(req.body.globalUsd),
-                defaultUsd: text(req.body.defaultUsd),
+                revision: text(req.body.revision), globalUsd: creditsAsUsd(req.body.globalCredits),
+                defaultUsd: creditsAsUsd(req.body.defaultCredits),
             });
             return res.redirect(303, HOME + '?saved=1');
         } catch (error) { return this.render(req, res, error); }
@@ -92,9 +103,10 @@ export class TranscriberBudgetController {
         this.headers(res);
         try {
             checkBudgetCsrf(req);
+            rejectLegacyUsdFields(req.body);
             await this.budgets.saveUser(adminId(req), {
                 revision: text(req.body.revision), userId: text(req.body.userId),
-                monthlyUsd: text(req.body.monthlyUsd),
+                monthlyUsd: req.body.reset === '1' ? '0' : creditsAsUsd(req.body.monthlyCredits),
                 ...(req.body.reset === '1' ? { reset: '1' as const } : {}),
             });
             const q = typeof req.body.q === 'string' ? req.body.q.slice(0, 100) : '';
