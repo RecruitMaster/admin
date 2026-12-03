@@ -27,6 +27,10 @@ class App {
     }
 
     private setMiddlewares(): void {
+        this.express.use((_req, res, next) => {
+            res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+            next();
+        });
         this.express.use(express.static(path.resolve(__dirname, '..', 'public')));
         this.express.use(cors());
         this.express.use(bodyParser.json());
