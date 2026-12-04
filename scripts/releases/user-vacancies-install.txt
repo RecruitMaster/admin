@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+for init in "${NVM_DIR:-$HOME/.nvm}/nvm.sh" /root/.nvm/nvm.sh /home/rm/.nvm/nvm.sh; do
+ if [[ -r "$init" ]]; then set +u; . "$init"; nvm use --silent default >/dev/null 2>&1 || true; set -u; break; fi
+done
+python3 - "$@" <<'VACANCIES_INSTALLER'
+"""Build staged admin code, then install only this dashboard. Embedded by build.py."""
+import base64, fcntl, json, os, shutil, signal, stat, subprocess, sys, tempfile, time
+from pathlib import Path
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError
+PAYLOAD = {'src/api/index.ts': 'integration', 'src/views/partials/sidebar.ejs': 'integration', 'src/api/vacancies/report.ts': 'export type VacancyFilters = { q: string; status: string; from: string; to: string; sort: string; page: number };\nconst statuses = [\'all\', \'public\', \'private\', \'draft\', \'archived\'];\nconst orders: Record<string, string> = {\n    newest: \'v.created_at DESC,v.id DESC\',\n    responses: \'coalesce(a.respondents,0) DESC,v.created_at DESC,v.id DESC\',\n    fewest: \'coalesce(a.respondents,0) ASC,v.created_at DESC,v.id DESC\',\n    last: \'a.last_response DESC NULLS LAST,v.id DESC\',\n};\nexport function parseFilters(raw: Record<string, unknown>): VacancyFilters {\n    function text(key: string, fallback = \'\') {\n        const v = raw[key];\n        if (v === undefined) return fallback;\n        if (typeof v !== \'string\') throw Error(\'INVALID_FILTER\');\n        return v.trim();\n    }\n    const q = text(\'q\').replace(/\\s+/g, \' \'),\n        status = text(\'status\', \'all\'),\n        sort = text(\'sort\', \'newest\');\n    const from = text(\'from\'),\n        to = text(\'to\'),\n        pageText = text(\'page\', \'1\');\n    const validDate = (s: string) =>\n        !s ||\n        (/^\\d{4}-\\d{2}-\\d{2}$/.test(s) &&\n            s.slice(0, 4) >= \'2000\' &&\n            s.slice(0, 4) <= \'2100\' &&\n            new Date(s + \'T00:00:00Z\').toISOString().slice(0, 10) === s);\n    if (\n        q.length > 200 ||\n        !statuses.includes(status) ||\n        !Object.hasOwn(orders, sort) ||\n        !validDate(from) ||\n        !validDate(to) ||\n        (from && to && from > to) ||\n        !/^[1-9]\\d{0,5}$/.test(pageText)\n    )\n        throw Error(\'INVALID_FILTER\');\n    return { q, status, sort, from, to, page: Number(pageText) };\n}\nexport function vacancyQuery(f: VacancyFilters) {\n    const args: unknown[] = [];\n    const bind = (value: unknown) => {\n        args.push(value);\n        return \'$\' + args.length;\n    };\n    const where: string[] = [];\n    if (f.q) {\n        const p = bind(\'%\' + f.q.replace(/[\\\\%_]/g, \'\\\\$&\') + \'%\');\n        where.push(\n            `(v.position_name ILIKE ${p} ESCAPE \'\\\\\' OR concat_ws(\' \',u.name,u.surname) ILIKE ${p} ESCAPE \'\\\\\' OR concat_ws(\' \',u.surname,u.name) ILIKE ${p} ESCAPE \'\\\\\' OR u.company_name ILIKE ${p} ESCAPE \'\\\\\' OR u.email ILIKE ${p} ESCAPE \'\\\\\')`,\n        );\n    }\n    const state: Record<string, string> = {\n        public: \'v.is_public=true AND v.status=1\',\n        private: \'v.is_public=false AND v.status=1\',\n        draft: \'v.status=2\',\n        archived: \'v.status=3\',\n    };\n    if (f.status !== \'all\') where.push(\'(\' + state[f.status] + \')\');\n    if (f.from) where.push(`v.created_at>=(${bind(f.from)}::date::timestamp AT TIME ZONE \'Europe/Moscow\')`);\n    if (f.to) where.push(`v.created_at<((${bind(f.to)}::date+1)::timestamp AT TIME ZONE \'Europe/Moscow\')`);\n    const base = `FROM vacancy v LEFT JOIN "user" u ON u.id=v.user_id ${where.length ? \'WHERE \' + where.join(\' AND \') : \'\'}`;\n    // Aggregate applications separately from candidate_vacancy, so joins never multiply either count.\n    const sql = `WITH selected AS (SELECT v.*,u.name,u.surname,u.email,u.company_name ${base}),\n    applications AS (\n      SELECT e.vacancy_id,count(DISTINCT e.candidate_id)::int AS respondents,\n      count(*) FILTER(WHERE e.candidate_id IS NULL)::int AS unlinked,\n      max(e.submitted_at) AS last_response\n      FROM external_application e JOIN selected s ON s.id=e.vacancy_id\n      WHERE e.submitted_at IS NOT NULL GROUP BY e.vacancy_id\n    ), pipeline AS (\n      SELECT cv.vacancy_id,count(DISTINCT cv.candidate_id)::int AS in_pipeline,\n      count(DISTINCT cv.candidate_id) FILTER(WHERE NOT EXISTS (\n        SELECT 1 FROM external_application e WHERE e.vacancy_id=cv.vacancy_id\n        AND e.candidate_id=cv.candidate_id AND e.submitted_at IS NOT NULL\n      ))::int AS without_response\n      FROM candidate_vacancy cv JOIN selected s ON s.id=cv.vacancy_id GROUP BY cv.vacancy_id\n    )\n    SELECT v.id,v.position_name,v.user_id,v.name,v.surname,v.email,v.company_name,\n      v.is_public,v.status,v.created_at,v.public_published_at,\n      coalesce(a.respondents,0)::int AS respondents,coalesce(a.unlinked,0)::int AS unlinked,\n      a.last_response,coalesce(p.in_pipeline,0)::int AS in_pipeline,\n      coalesce(p.without_response,0)::int AS without_response\n    FROM selected v LEFT JOIN applications a ON a.vacancy_id=v.id\n    LEFT JOIN pipeline p ON p.vacancy_id=v.id ORDER BY ${orders[f.sort]}\n    LIMIT 30 OFFSET ${bind((f.page - 1) * 30)}`;\n    return { sql, args, countSql: \'SELECT count(*)::int AS total \' + base, countArgs: args.slice(0, -1) };\n}\nexport async function loadReport(db: { query(sql: string, args?: any[]): Promise<any[]> }, f: VacancyFilters) {\n    const q = vacancyQuery(f);\n    const [count] = await db.query(q.countSql, q.countArgs);\n    const rows = await db.query(q.sql, q.args);\n    return { rows, total: count.total, page: f.page, totalPages: Math.ceil(count.total / 30) };\n}\nexport function reportUrl(f: VacancyFilters, page = f.page) {\n    const params = new URLSearchParams({ ...f, page: String(page) } as unknown as Record<string, string>);\n    return \'/vacancies?\' + params.toString();\n}\n', 'src/api/vacancies/vacancies.route.ts': 'import { Router } from \'express\';\nimport AppDataSource from \'@/config/database\';\nimport { loadReport, parseFilters, reportUrl } from \'./report\';\nconst router = Router();\nrouter.get(\'/\', async (req, res) => {\n    res.setHeader(\'Cache-Control\', \'private, no-store\');\n    if (!req.session.user) return res.status(403).send(\'Нет доступа\');\n    try {\n        const [admin] = await AppDataSource.query(\'SELECT role,status FROM "user" WHERE id=$1 AND deleted_at IS NULL\', [\n            req.session.user.id,\n        ]);\n        if (!admin || ![7, 8].includes(admin.role) || admin.status !== 2) return res.status(403).send(\'Нет доступа\');\n        let filters;\n        try {\n            filters = parseFilters(req.query);\n        } catch {\n            return res.status(400).send(\'Проверьте поиск, даты, статус и номер страницы.\');\n        }\n        const report = await AppDataSource.transaction(\'REPEATABLE READ\', async (manager) => {\n            await manager.query(\'SET TRANSACTION READ ONLY\');\n            await manager.query("SET LOCAL statement_timeout=\'15000ms\'");\n            return loadReport(manager, filters);\n        });\n        const formatDate = (value: any) =>\n            value\n                ? new Intl.DateTimeFormat(\'ru-RU\', {\n                      timeZone: \'Europe/Moscow\',\n                      dateStyle: \'short\',\n                      timeStyle: \'short\',\n                  }).format(new Date(value))\n                : \'—\';\n        return res.render(\'vacancies\', {\n            filters,\n            report,\n            formatDate,\n            pageUrl: (page: number) => reportUrl(filters, page),\n        });\n    } catch {\n        return res\n            .status(503)\n            .send(\n                \'Не удалось загрузить вакансии и отклики. Данные временно недоступны; отсутствие ответа не означает нулевое число откликов.\',\n            );\n    }\n});\nexport default router;\n', 'src/views/vacancies.ejs': '<!doctype html><html lang="ru"><head><%- include(\'partials/head.ejs\') %><style>.vacancy-summary{display:flex;gap:12px;flex-wrap:wrap}.vacancy-report th{white-space:nowrap}.vacancy-report td{vertical-align:top}.vacancy-report .vacancy-name{min-width:210px}.vacancy-report .recruiter-name{min-width:170px}</style></head><body id="page-top"><div id="wrapper"><%- include(\'partials/sidebar.ejs\') %><div id="content-wrapper" class="d-flex flex-column"><div id="content"><%- include(\'partials/header.ejs\') %><main class="container-fluid">\n<h1 class="h3 mb-3">Вакансии пользователей</h1>\n<p>Все вакансии ATS, включая непубличные, черновики и архив. Время — московское.</p>\n<form method="get" action="/vacancies" class="card p-3 mb-3"><div class="form-row">\n<label class="col-md-4">Вакансия или рекрутер<input class="form-control" name="q" maxlength="200" value="<%= filters.q %>" placeholder="Название, имя, компания или email"></label>\n<label class="col-md-2">Статус<select name="status" class="form-control"><% for(const [value,label] of [[\'all\',\'Все\'],[\'public\',\'Публичные\'],[\'private\',\'Непубличные\'],[\'draft\',\'Черновики\'],[\'archived\',\'Архив\']]){ %><option value="<%= value %>" <%= filters.status===value?\'selected\':\'\' %>><%= label %></option><% } %></select></label>\n<label class="col-md-2">Созданы с<input type="date" class="form-control" name="from" value="<%= filters.from %>"></label><label class="col-md-2">По дату включительно<input type="date" class="form-control" name="to" value="<%= filters.to %>"></label>\n<label class="col-md-2">Сортировка<select class="form-control" name="sort"><% for(const [value,label] of [[\'newest\',\'Сначала новые\'],[\'responses\',\'Больше откликов\'],[\'fewest\',\'Меньше откликов\'],[\'last\',\'Последний отклик\']]){ %><option value="<%= value %>" <%= filters.sort===value?\'selected\':\'\' %>><%= label %></option><% } %></select></label></div>\n<div><button class="btn btn-success">Показать</button> <a href="/vacancies" class="btn btn-outline-secondary">Сбросить</a></div></form>\n<p><strong>Найдено вакансий: <%= report.total %></strong>. Счётчики откликов — за всё время; фильтр дат относится к созданию вакансии.</p>\n<div class="alert alert-info">«Откликнулись» — уникальные кандидаты с завершённым откликом на конкретную вакансию. Черновики анкет и заявки рекрутеру без выбора вакансии не учитываются. «В подборе без отклика» — кандидаты, прикреплённые к вакансии без соответствующей записи об отклике: это может быть ручное добавление, импорт или исторические данные. Общее число в подборе и откликнувшихся может различаться после удаления кандидатов из вакансии.</div>\n<div class="table-responsive"><table class="table table-bordered vacancy-report"><thead><tr><th>Вакансия</th><th>Рекрутер</th><th>Статус</th><th>Создана / опубликована</th><th>Откликнулись</th><th>Всего в подборе</th><th>В подборе без отклика</th><th>Последний отклик</th></tr></thead><tbody>\n<% for(const row of report.rows){ %><tr><td class="vacancy-name"><a href="https://lk.recruitmaster.net/vacancy/candidates/<%= encodeURIComponent(row.id) %>" target="_blank" rel="noopener noreferrer"><%= row.position_name %></a><% if(row.is_public && row.public_published_at){ %><div><a href="https://recruitmaster.net/jobs/<%= encodeURIComponent(row.id) %>" target="_blank" rel="noopener noreferrer">Публичная страница</a></div><% } %></td>\n<td class="recruiter-name"><a href="/users?q=<%= encodeURIComponent(row.email || row.user_id) %>"><%= [row.surname,row.name].filter(Boolean).join(\' \') || \'Пользователь недоступен\' %></a><div><%= row.company_name || \'\' %></div><small><%= row.email || \'\' %></small></td>\n<td><%= row.status===3?\'Архив\':row.status===2?\'Черновик\':row.status===1?(row.is_public?\'Публичная\':\'Непубличная\'):\'Другой статус: \'+row.status %></td>\n<td><%= formatDate(row.created_at) %><br><small>Публикация: <%= formatDate(row.public_published_at) %></small></td>\n<td><strong><%= row.respondents %></strong><% if(row.unlinked){ %><div class="text-warning">Ещё <%= row.unlinked %> завершённых заявок без привязки к кандидату; не включены в счётчик.</div><% } %></td>\n<td><%= row.in_pipeline %></td><td><%= row.without_response %></td><td><%= formatDate(row.last_response) %></td></tr><% } %>\n<% if(!report.rows.length){ %><tr><td colspan="8">Вакансии не найдены. Попробуйте изменить фильтры.<% if(report.total){ %> Выбрана страница за пределами результатов. <a href="<%= pageUrl(1) %>">Первая страница</a>.<% } %></td></tr><% } %>\n</tbody></table></div>\n<nav aria-label="Страницы вакансий" class="mb-4"><% if(report.page>1){ %><a class="btn btn-outline-secondary" href="<%= pageUrl(report.page-1) %>">Назад</a><% } %> <span>Страница <%= report.page %> из <%= Math.max(1,report.totalPages) %></span> <% if(report.page<report.totalPages){ %><a class="btn btn-outline-secondary" href="<%= pageUrl(report.page+1) %>">Далее</a><% } %></nav>\n</main></div></div></div><%- include(\'partials/footer.ejs\') %></body></html>\n'}
+
+def run(args, **kw):
+    return subprocess.run(args, check=True, **kw)
+
+def identity():
+    rows=json.loads(run(['pm2','jlist'],capture_output=True,text=True,timeout=20).stdout)
+    found=[]
+    for row in rows:
+        env=row.get('pm2_env',{});root=Path(env.get('pm_cwd','/nonexistent'))
+        if (root/'src/api/index.ts').is_file() and (root/'src/views/partials/sidebar.ejs').is_file():
+            package=json.loads((root/'package.json').read_text())
+            if all(x in package.get('dependencies',{}) for x in ['express','typeorm','ejs']):
+                if not row.get('pid') or Path('/proc/'+str(row['pid'])).stat().st_uid!=0:raise RuntimeError('Expected the existing root-run admin process')
+                found.append({'root':str(root.resolve()),'id':row['pm_id'],'name':row['name'],'status':env.get('status'),'uptime':env.get('pm_uptime')})
+    if len(found)!=1 or found[0]['status']!='online':raise RuntimeError('Expected exactly one online admin PM2 app')
+    return found[0]
+
+def safe(file):
+    if any(p.is_symlink() for p in [file,*file.parents]):raise RuntimeError('Symlink target refused: '+str(file))
+
+def integrate(name,before):
+    if name=='src/api/index.ts':
+        imp="import vacancies from './vacancies/vacancies.route';"
+        route="router.use('/vacancies', checkSessionAndSetUser, vacancies);"
+        anchor="router.use('/users', checkSessionAndSetUser, users);"
+        if imp in before or route in before:
+            if before.count(imp)==1 and before.count(route)==1:return before
+            raise RuntimeError('Partial vacancies routing; nothing changed')
+        if before.count(anchor)!=1 or "'/vacancies'" in before:raise RuntimeError('Unknown admin router; nothing changed')
+        return imp+'\n'+before.replace(anchor,anchor+'\n'+route)
+    link='<li class="nav-item"><a class="nav-link" href="/vacancies"><i class="fas fa-briefcase"></i><span>Вакансии пользователей</span></a></li>'
+    if link in before and before.count(link)==1:return before
+    if '/vacancies' in before or before.count('</ul>')!=1:raise RuntimeError('Unknown sidebar; nothing changed')
+    return before.replace('</ul>',link+'\n</ul>')
+
+def changes(root):
+    result={}
+    for name,body in PAYLOAD.items():
+        target=root/name;safe(target)
+        before=target.read_text() if target.is_file() else None
+        if name in ['src/api/index.ts','src/views/partials/sidebar.ejs']:
+            if before is None:raise RuntimeError('Missing '+name)
+            after=integrate(name,before)
+        else:
+            after=body
+            if before is not None and before!=after:raise RuntimeError('Existing dashboard file differs: '+name)
+        result[name]=(before,after)
+    return result
+
+def write(file,body,attrs=None):
+    safe(file);file.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(dir=file.parent,prefix='.'+file.name)
+    try:
+        with os.fdopen(fd,'w') as stream:
+            if attrs:os.fchmod(stream.fileno(),stat.S_IMODE(attrs.st_mode));os.fchown(stream.fileno(),attrs.st_uid,attrs.st_gid)
+            else:os.fchmod(stream.fileno(),0o644)
+            stream.write(body);stream.flush();os.fsync(stream.fileno())
+        os.replace(tmp,file)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
+def health(installed=False):
+    for attempt in range(10):
+        try:
+            with urlopen(Request('https://admin.recruitmaster.net/auth/login',headers={'Cache-Control':'no-cache'}),timeout=5) as response:
+                if response.status!=200:raise RuntimeError('Login unavailable')
+            if installed:
+                try:
+                    with urlopen('https://admin.recruitmaster.net/vacancies',timeout=5):raise RuntimeError('Dashboard must deny anonymous access')
+                except HTTPError as error:
+                    if error.code!=403:raise RuntimeError('Expected protected vacancies route')
+            return
+        except Exception:
+            if attempt==9:raise RuntimeError('Admin health check failed') from None
+            time.sleep(1)
+
+def schema(root):
+    # Read schema only, without importing application code or printing credentials.
+    js="""
+const req=require('node:module').createRequire(process.cwd()+'/package.json');
+req('dotenv').config({path:process.cwd()+'/.env',quiet:true});
+const {Client}=req('pg');
+const client=new Client({host:process.env.DATABASE_HOST,port:Number(process.env.DATABASE_PORT||5432),user:process.env.DATABASE_USERNAME,password:process.env.DATABASE_PASSWORD,database:process.env.DATABASE_NAME,connectionTimeoutMillis:10000,statement_timeout:10000,ssl:process.env.DATABASE_SSL_ENABLED==='true'?{rejectUnauthorized:process.env.DATABASE_REJECT_UNAUTHORIZED==='true',ca:process.env.DATABASE_CA||undefined,key:process.env.DATABASE_KEY||undefined,cert:process.env.DATABASE_CERT||undefined}:undefined});
+(async()=>{try{await client.connect();await client.query('BEGIN READ ONLY');const {rows}=await client.query('SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=current_schema()');const required={vacancy:['id','user_id','position_name','is_public','status','created_at','public_published_at'],user:['id','name','surname','email','company_name','role','status','deleted_at'],external_application:['id','vacancy_id','candidate_id','submitted_at'],candidate_vacancy:['candidate_id','vacancy_id']};for(const [table,cols] of Object.entries(required))for(const col of cols)if(!rows.some(r=>r.table_name===table&&r.column_name===col))throw Error('Missing '+table+'.'+col);await client.query('ROLLBACK');console.log('Database schema compatible; no data changes');}finally{await client.end()}})().catch(()=>{console.error('VACANCY_SCHEMA_CHECK_FAILED');process.exitCode=1});
+"""
+    run(['node','-e',js],cwd=root,timeout=30)
+
+def main():
+    if sys.argv[1:] not in [[],['--check']]:raise RuntimeError('Usage: installer [--check]')
+    if os.geteuid()!=0:raise RuntimeError('Run as root')
+    if not PAYLOAD:raise RuntimeError('Missing payload')
+    for sig in [signal.SIGINT,signal.SIGTERM,signal.SIGHUP]:signal.signal(sig,lambda *_:(_ for _ in ()).throw(RuntimeError('Interrupted')))
+    lock=open('/run/recruitmaster-vacancies-install.lock','a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    app=identity();root=Path(app['root']);safe(root/'dist')
+    if not (root/'dist/index.js').is_file():raise RuntimeError('Existing build required')
+    updates=changes(root);schema(root);health()
+    if sys.argv[1:]==['--check']:
+        print('Preflight OK: source and database compatible. No changes or restarts.');return
+    if all(before==after for before,after in updates.values()) and (root/'dist/.vacancies-dashboard-v1').is_file():
+        health(True);print('Already installed');return
+    stage=Path(tempfile.mkdtemp(prefix='.vacancies-build-',dir=root.parent));backup=None;touched=False;moved=False
+    try:
+        shutil.copytree(root/'src',stage/'src')
+        for file in [root/'package.json',*root.glob('tsconfig*.json')]:shutil.copy2(file,stage/file.name)
+        (stage/'node_modules').symlink_to(root/'node_modules',target_is_directory=True)
+        for name,(_,after) in updates.items():write(stage/name,after)
+        run(['npm','run','build'],cwd=stage,timeout=600)
+        for name in ['index.js','api/vacancies/report.js','api/vacancies/vacancies.route.js','views/vacancies.ejs']:
+            if not (stage/'dist'/name).is_file():raise RuntimeError('Staged build incomplete')
+        (stage/'dist/.vacancies-dashboard-v1').write_text('v1\n')
+        for file in [stage/'dist',*(stage/'dist').rglob('*')]:file.chmod(0o755 if file.is_dir() else 0o644)
+        if identity()!=app:raise RuntimeError('Admin process changed during build')
+        for name,(before,_) in updates.items():
+            file=root/name
+            if (file.read_text() if file.is_file() else None)!=before:raise RuntimeError('Source changed during build')
+        backup=Path(tempfile.mkdtemp(prefix='.before-vacancies-',dir=root.parent));backup.chmod(0o700)
+        originals={name:((root/name).stat() if (root/name).exists() else None) for name in updates}
+        for name,(before,_) in updates.items():
+            if before is not None:write(backup/'source'/name,before)
+        touched=True
+        for name,(_,after) in updates.items():write(root/name,after,originals[name])
+        (root/'dist').rename(backup/'dist');moved=True;(stage/'dist').rename(root/'dist')
+        run(['pm2','restart',str(app['id'])],capture_output=True,timeout=45);health(True)
+        print('Installed. Open https://admin.recruitmaster.net/vacancies. Backup: '+str(backup))
+        print('Only admin restarted. ATS, parser, SEO observers and database unchanged.')
+    except BaseException:
+        if touched:
+            for name,(before,_) in updates.items():
+                if before is None:(root/name).unlink(missing_ok=True)
+                else:write(root/name,before,originals[name])
+        if moved:
+            if (root/'dist').exists():shutil.rmtree(root/'dist')
+            (backup/'dist').rename(root/'dist')
+            run(['pm2','restart',str(app['id'])],capture_output=True,timeout=45)
+            health()
+            print('Previous admin restored. Backup: '+str(backup),file=sys.stderr)
+        raise
+    finally:shutil.rmtree(stage,ignore_errors=True)
+if __name__=='__main__':
+    try:main()
+    except Exception as error:
+        print('Vacancies installation stopped: '+str(error),file=sys.stderr);sys.exit(1)
+
+VACANCIES_INSTALLER
