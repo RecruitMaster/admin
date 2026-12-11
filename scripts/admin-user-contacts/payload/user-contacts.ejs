@@ -1,0 +1,10 @@
+<div class="admin-user-contacts" style="min-width:180px;max-width:320px;overflow-wrap:anywhere">
+<% if (showEmail && contacts && contacts.email) { %>
+    <div><strong>Email:</strong> <% if (contacts.emailHref) { %><a href="<%= contacts.emailHref %>"><%= contacts.email %></a><% } else { %><span><%= contacts.email %></span><% } %></div>
+<% } %>
+<% if (contacts && contacts.items.length) { contacts.items.forEach(contact => { %>
+    <div style="margin-bottom:4px"><span class="text-muted"><%= contact.label %>:</span>
+        <% if (contact.href) { %><a href="<%= contact.href %>" target="_blank" rel="noopener noreferrer"><%= contact.value %></a><% } else { %><span><%= contact.value %></span><% } %>
+    </div>
+<% }); } else { %><span class="text-muted">Контакты не указаны</span><% } %>
+</div>
