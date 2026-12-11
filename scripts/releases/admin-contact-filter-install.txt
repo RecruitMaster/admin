@@ -1,0 +1,273 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+umask 077
+case "$#" in
+ 0) declare -ar RM_ADMIN_CONTACT_FILTER_INSTALL_ARGS=(--apply) ;;
+ 1)
+  case "$1" in
+   --check|--apply) declare -ar RM_ADMIN_CONTACT_FILTER_INSTALL_ARGS=("$1") ;;
+   *) printf '%s\n' 'Use --check or --apply' >&2; exit 2 ;;
+  esac ;;
+ *) printf '%s\n' 'Use --check or --apply' >&2; exit 2 ;;
+esac
+if ! command -v node >/dev/null 2>&1; then
+ for init in /root/.nvm/nvm.sh /home/rm/.nvm/nvm.sh; do
+  if [[ -r "$init" ]]; then
+   set +u
+   . "$init"
+   nvm use --silent default >/dev/null 2>&1 || true
+   set -u
+   break
+  fi
+ done
+fi
+python3 - "${RM_ADMIN_CONTACT_FILTER_INSTALL_ARGS[@]}" <<'RM_ADMIN_CONTACT_FILTER'
+from pathlib import Path
+import base64,fcntl,gzip,hashlib,json,os,re,shutil,signal,stat,subprocess,sys,tempfile,time
+RELEASE='admin-contact-filter-v1'
+PAYLOAD=json.loads(gzip.decompress(base64.b64decode('H4sIAAAAAAACA3VUbW/aSBD+KyMrkm0dCQ1QQpxAD3FUrdRLdIHqPpQW1usBfFl23d11Egv832/81rwWCbB3Zp6ZZ2b22TtG8zZL4nZqUJvy95graRm3x+tYWNQn1jgB7J1QRRk9OPiQKG3BZgnCpPL8WDrCEFwXDuBmaMp/qdyLhVzIOmKdSm5jJSFh2uCzUO+OiRQDSOWtVPfSD14g7xcS6BOvofKE4XBIzhGuY4kRHA7weOy6Pmi0qZb0ePFWYF3gsyCq9VdYeVxH2q1W9yDxHqZaK+25nyWZ4wjqJkHVJNcn/7wg227D38zyLUVihWQgik0iWEaVxrI8r9kZQhHpTrbonIs0iuUGBG4Yz8Digy3B7JZZ4ExKZcGwNYoMQuRqh8BAxPL2BMacq1TatlAbgscdiwUwoSRCbKAIY02xJyXinAogCswU9lhS9ZJRhIyIywPVGGbwtViGokithEDdogbc0RgYdegnEbIVMYIjYFPUdYfRnCqmFfBuMQvAWE1kfBiOqjauNG5oDZYaqREcvcn1+Mt0Npl6Vi3/M0qG3sIpdm/h+MejkXu0J5TcbRXDpJ8f374FJqG44Pv3Pw5PX45KH/puXH910dRT052WrRg+lue5SRqKmC/LJpUzq3ezivs0ni2/zqY3y8n11Xw8mc+Ws3++EMDKq1gc7V9DJVvqtOvncDmiSiq/6xt4wfetSIs0a812y4K4ZLsCpSD7Z8X7BeBbCDv2sEy1eJ2d8j3tQW2G8dVfINQ93bcX9jJZY3mSp+5T7vsLWfb39WVmSSKyZ7f1cg4UjDIysC/W6t8tarrbnvkpmsVoFRpAjMnbBHBD+6yjy8ZUi8Co2J7mBfJRPYMwjUWEOoB5C2rVeK4Vh0dhaC0KKZk38lENed2I1e9kyH8iGpWz32Q9aeh4DcovOfnwm+0JYHV1PafxvWnOVy3Y503GWn/qZJWiOC1wzJYVyvuu3w95732ny7uDMzx9332HnX5/EPb4OfY6/LQ7iM47/GzQCcPBoHfe752edbq4Ds+79MxPz5w8/x9lgjov8AUAAA==')))
+PM2_HELPER="const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process');\nconst [mode,root,backup,kind]=process.argv.slice(2);\nfunction list(){return JSON.parse(execFileSync('pm2',['jlist'],{encoding:'utf8',timeout:15000,maxBuffer:16*1024*1024,stdio:['ignore','pipe','pipe']}));}\nfunction detect(type){return list().filter(p=>{const e=p.pm2_env;if(e.status!=='online')return false;if(type==='back')return p.name==='start:prod';const r=e.pm_cwd;return r&&fs.existsSync(path.join(r,'src/api/users/activity.ts'))&&fs.existsSync(path.join(r,'src/views/users.ejs'));});}\nfunction current(){\n const all=list().filter(p=>{try{return fs.realpathSync(p.pm2_env.pm_cwd)===fs.realpathSync(root)}catch{return false}});\n if(all.length!==1)throw Error('UNEXPECTED_PM2_PROCESS_COUNT');\n const p=all[0],e=p.pm2_env;\n if(e.exec_mode!=='fork_mode'||e.watch)throw Error('UNEXPECTED_PM2_CONFIG');\n const args=Array.isArray(e.args)?e.args:typeof e.args==='string'?e.args.trim().split(/\\s+/).filter(Boolean):[];\n const script=e.pm_exec_path;\n if(['npm','npm-cli.js'].includes(path.basename(script))){\n  if(!['start','run start','run start:prod'].includes(args.join(' ')))throw Error('UNEXPECTED_PM2_ARGS');\n }else if(![path.join(root,'dist',kind==='admin'?'index.js':'main.js'),path.join(root,'dist',kind==='admin'?'index':'main')].includes(script)||args.length)throw Error('UNEXPECTED_PM2_SCRIPT');\n const fingerprint=crypto.createHash('sha256').update(JSON.stringify({env:e.env,script,cwd:e.pm_cwd,interpreter:e.exec_interpreter,node_args:e.node_args})).digest('hex');\n return {id:p.pm_id,args,status:e.status,fingerprint};\n}\ntry{\n if(mode==='discover'){\n  const output={};for(const k of ['back','admin']){const matches=detect(k);if(matches.length!==1)throw Error('EXPECTED_ONE_ATS_AND_ADMIN_PROCESS');output[k]=fs.realpathSync(matches[0].pm2_env.pm_cwd);}console.log(JSON.stringify(output));\n }else{\n  const p=current(),file=backup&&path.join(backup,'pm2-launcher.json');\n  if(mode==='inspect'){if(p.status!=='online')throw Error('PROCESS_NOT_ONLINE');console.log('Existing '+kind+' launcher compatible');}\n  else if(mode==='snapshot')fs.writeFileSync(file,JSON.stringify(p),{mode:0o600,flag:'wx'});\n  else {const old=JSON.parse(fs.readFileSync(file,'utf8'));if(old.id!==p.id||old.fingerprint!==p.fingerprint||JSON.stringify(old.args)!==JSON.stringify(p.args))throw Error('PM2_CONFIG_CHANGED');\n   if(mode==='start'||mode==='restore'){execFileSync('pm2',['restart',String(p.id),...(p.args.length?['--',...p.args]:[])],{stdio:'pipe',timeout:45000,maxBuffer:8*1024*1024});const after=current();if(after.id!==old.id||after.fingerprint!==old.fingerprint||JSON.stringify(after.args)!==JSON.stringify(old.args))throw Error('PM2_RESTART_VERIFICATION_FAILED');}\n   else if(mode!=='verify'||p.status!=='online')throw Error('PM2_CONFIG_CHANGED');\n  }\n }\n}catch(e){console.error('PM2 check: '+(/^[A-Z_]+$/.test(e.message)?e.message:'COMMAND_FAILED'));process.exitCode=1;}\n"
+def run(args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+def safe(root, name):
+    if Path(name).is_absolute() or '..' in Path(name).parts:
+        raise RuntimeError('Invalid scoped source path')
+    target=root/name
+    for entry in [target,*target.parents]:
+        if entry==root:break
+        if entry.is_symlink():raise RuntimeError('Unexpected source symlink: '+name)
+    if target.exists() and not target.is_file():raise RuntimeError('Unexpected source type: '+name)
+    return target
+
+def digest(root):
+    h=hashlib.sha256()
+    for name in ['src','scripts','public','package.json','package-lock.json','yarn.lock','index.html','nest-cli.json','.swcrc']:
+        item=root/name
+        paths=sorted(item.rglob('*')) if item.is_dir() else [item]
+        for file in paths:
+            if any(part.startswith('.before-') for part in file.relative_to(root).parts):continue
+            if file.is_symlink():h.update(str(file.relative_to(root)).encode()+os.readlink(file).encode())
+            elif file.is_file():h.update(str(file.relative_to(root)).encode()+file.read_bytes())
+    for file in sorted(root.iterdir()):
+        if file.is_file() and file.name.startswith(('tsconfig','vite.config','.env')):
+            h.update(file.name.encode()+file.read_bytes())
+    return h.hexdigest()
+
+def stage_build(root, updates, kind):
+    stage=Path(tempfile.mkdtemp(prefix='.admin-contact-filter-build-',dir=root))
+    try:
+        for name in ['src','public']:
+            if (root/name).is_dir():shutil.copytree(root/name,stage/name,symlinks=True)
+        # Only the new scoped schema runner is needed; no old release archives,
+        # node_modules, full repository or private audio directories are copied.
+        for file in root.iterdir():
+            if file.is_file() and (file.name in ['package.json','package-lock.json','yarn.lock','index.html','nest-cli.json','.swcrc'] or file.name.startswith(('tsconfig','vite.config','.env'))):
+                shutil.copy2(file,stage/file.name)
+        (stage/'node_modules').symlink_to(root/'node_modules',target_is_directory=True)
+        for name,(_,after) in updates.items():
+            file=stage/name
+            file.parent.mkdir(parents=True,exist_ok=True)
+            file.write_text(after)
+        package=json.loads((stage/'package.json').read_text())
+        expected={'back':'nest build','front':'tsc -b && vite build','admin':'tsc && tsc-alias && rm -rf dist/views && cp -r src/views dist/views'}[kind]
+        if package.get('scripts',{}).get('build')!=expected:
+            raise RuntimeError('Unrecognized '+kind+' build script; no live files changed')
+        if kind=='back':
+            config=json.loads((stage/'nest-cli.json').read_text())
+            config.setdefault('compilerOptions',{})['typeCheck']=False
+            (stage/'nest-cli.json').write_text(json.dumps(config))
+        run(['npm','--ignore-scripts','run','build'],cwd=stage,
+            env={**os.environ,'NODE_OPTIONS':'--max-old-space-size=1536'},timeout=900)
+        expected_dist=['index.js','api/users/user-contact-filter.js','api/users/user-search.js','views/partials/user-search.ejs']
+        if any(not (stage/'dist'/name).is_file() for name in expected_dist):
+            raise RuntimeError('Staged '+kind+' build incomplete')
+        return stage
+    except BaseException:
+        shutil.rmtree(stage,ignore_errors=True)
+        raise
+
+def write_atomic(file,body,owner,mode=0o644):
+    file.parent.mkdir(parents=True,exist_ok=True)
+    descriptor,temp=tempfile.mkstemp(prefix='.'+file.name+'.summary-',dir=file.parent)
+    try:
+        with os.fdopen(descriptor,'wb') as stream:
+            os.fchmod(stream.fileno(),mode)
+            os.fchown(stream.fileno(),owner.st_uid,owner.st_gid)
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp,file)
+    finally:
+        if os.path.exists(temp):os.unlink(temp)
+
+def save(root,updates,backup):
+    manifest=[]
+    for name,(before,_) in updates.items():
+        manifest.append({'path':name,'existed':before is not None})
+        if before is not None:
+            target=backup/'source'/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(root/name,target)
+            original=(root/name).stat()
+            os.chown(target,original.st_uid,original.st_gid)
+    (backup/'manifest.json').write_text(json.dumps(manifest))
+
+def write_sources(root,updates):
+    owner=(root/'src').stat()
+    for name,(before,after) in updates.items():
+        if before==after:continue
+        file=safe(root,name)
+        missing=[p for p in file.parents if p!=root and root in p.parents and not p.exists()]
+        file.parent.mkdir(parents=True,exist_ok=True)
+        for directory in missing:
+            directory.chmod(0o755)
+            os.chown(directory,owner.st_uid,owner.st_gid)
+        prior=file.stat() if file.exists() else owner
+        write_atomic(file,after.encode(),prior,stat.S_IMODE(prior.st_mode) if file.exists() else 0o644)
+
+def restore(root,updates,backup):
+    for name,(before,_) in updates.items():
+        file=safe(root,name)
+        if before is None:file.unlink(missing_ok=True)
+        else:
+            original=backup/'source'/name
+            attrs=original.stat()
+            write_atomic(file,original.read_bytes(),attrs,stat.S_IMODE(attrs.st_mode))
+
+def permissions(directory,owner):
+    for file in [directory,*directory.rglob('*')]:
+        if file.is_symlink():raise RuntimeError('Unexpected build symlink')
+        file.chmod(0o755 if file.is_dir() else 0o644)
+        os.chown(file,owner.st_uid,owner.st_gid)
+
+def admin_healthy():
+    result=subprocess.run(['curl','--noproxy','*','--resolve','admin.recruitmaster.net:443:127.0.0.1','--max-time','4','-sS','-o','/dev/null','-w','%{http_code}','https://admin.recruitmaster.net/auth/login'],capture_output=True,text=True)
+    return result.returncode==0 and result.stdout in ['200','301','302','303']
+
+EXISTING = ['src/api/users/user-search.ts', 'src/views/partials/user-search.ejs']
+
+def integrate_contacts(name, source):
+    def once(old, new):
+        nonlocal source
+        if new in source:
+            if source.count(new) != 1:
+                raise RuntimeError('Duplicate contact filter integration: ' + name)
+            return
+        if source.count(old) != 1:
+            raise RuntimeError('Contact filter anchor differs; nothing forced: ' + name)
+        source = source.replace(old, new, 1)
+
+    if name.endswith('user-search.ts'):
+        once("import type { Request } from 'express';", "import type { Request } from 'express';\nimport { applyContactFilter, parseContactFilter, ContactFilter } from './user-contact-filter';")
+        once('export type UserSearch = { search: string; role: string };', 'export type UserSearch = { search: string; role: string; contacts?: ContactFilter };')
+        once('return { search, role };', 'return { search, role, contacts: parseContactFilter(query.contacts) };')
+        once('    if (filters.role) builder.andWhere', '    applyContactFilter(builder, filters.contacts);\n    if (filters.role) builder.andWhere')
+        once("    if (filters.role) params.set('role', filters.role);", "    if (filters.role) params.set('role', filters.role);\n    if (filters.contacts) params.set('contacts', filters.contacts);")
+    elif name.endswith('user-search.ejs'):
+        once('<div class="form-group col-md-7">', '<div class="form-group col-md-5">')
+        anchor='<div class="form-group col-md-2"><button type="submit"'
+        added='''<div class="form-group col-md-2">
+            <label for="user-search-contacts">Контакты</label>
+            <select id="user-search-contacts" name="contacts" class="form-control" aria-describedby="user-contact-help">
+                <option value="" <%= !filters.contacts ? 'selected' : '' %>>Все</option>
+                <option value="yes" <%= filters.contacts === 'yes' ? 'selected' : '' %>>Есть контакты</option>
+                <option value="no" <%= filters.contacts === 'no' ? 'selected' : '' %>>Нет контактов</option>
+            </select>
+        </div>
+        '''+anchor
+        once(anchor, added)
+        once('    <% if (filters.search || filters.role) { %>', '''    <p id="user-contact-help" class="small text-muted">Контакты: телефон, мессенджеры или отдельный контактный email. Почта для входа не учитывается.</p>
+    <% if (filters.search || filters.role || filters.contacts) { %>''')
+    else:
+        raise RuntimeError('Unexpected contact filter path')
+    return source
+
+def prepare(root):
+    updates = {}
+    for name, item in PAYLOAD.items():
+        if hashlib.sha256(item['body'].encode()).hexdigest() != item['sha']:
+            raise RuntimeError('Payload checksum mismatch')
+        file = safe(root, name)
+        before = file.read_text() if file.is_file() else None
+        if before is not None and before != item['body']:
+            raise RuntimeError('Existing contact filter module differs; nothing overwritten: ' + name)
+        updates[name] = (before, item['body'])
+    for name in EXISTING:
+        file = safe(root, name)
+        if not file.is_file():raise RuntimeError('Required admin search module missing: ' + name)
+        before = file.read_text(); updates[name] = (before, integrate_contacts(name, before))
+    # Verify that filtering precedes both total count and page retrieval.
+    controller = safe(root, 'src/api/users/users.controller.ts').read_text()
+    markers = ['applyUserSearch(builder, filters)', 'builder.getCount()', 'builder.getMany()']
+    if any(controller.count(marker) != 1 for marker in markers):
+        raise RuntimeError('Unknown users search pipeline; nothing changed')
+    positions = [controller.index(marker) for marker in markers]
+    if positions != sorted(positions):raise RuntimeError('Unexpected filter/count/page order')
+    return updates
+
+def main():
+ if sys.argv[1:] not in [[],['--check'],['--apply']]:raise RuntimeError('Use --check or --apply')
+ if os.geteuid()!=0:raise RuntimeError('Run as root')
+ for command in ['node','npm','pm2','curl']:
+  if not shutil.which(command):raise RuntimeError('Missing command: '+command)
+ if int(run(['node','-p','process.versions.node'],capture_output=True,text=True).stdout.split('.')[0])<22:raise RuntimeError('Node.js 22+ required')
+ with tempfile.TemporaryDirectory(prefix='admin-contact-filter-installer-') as tmp:
+  helper=Path(tmp)/'pm2.cjs';helper.write_text(PM2_HELPER)
+  try:found=json.loads(run(['node',str(helper),'discover'],capture_output=True,text=True,timeout=20).stdout)
+  except Exception:raise RuntimeError('Expected running ATS and admin; nothing changed') from None
+  root=Path(found['admin']).resolve()
+  if not (root/'src').is_dir() or not (root/'node_modules').is_dir() or not (root/'dist/index.js').is_file() or (root/'dist').is_symlink():raise RuntimeError('Expected deployed admin source/build')
+  updates=prepare(root)
+  def pm2(mode,backup=None):
+   try:run(['node',str(helper),mode,str(root),str(backup or ''),'admin'],capture_output=True,text=True,timeout=60)
+   except Exception:raise RuntimeError('Admin launcher verification/restart failed; no credentials printed') from None
+  pm2('inspect')
+  if not admin_healthy():raise RuntimeError('Existing admin unavailable; nothing changed')
+  print('Preflight OK: contact filter and existing user search compatible.',flush=True)
+  if sys.argv[1:]==['--check']:
+   print('Read-only. No builds, application writes, database/configuration changes, restarts or SMTP connections.',flush=True);return
+  with (root/'.email-live-install.lock').open('a') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+   if prepare(root)!=updates:raise RuntimeError('Sources changed during preflight')
+   if all(a==b for a,b in updates.values()) and (root/'dist/api/users/user-contact-filter.js').is_file() and (root/'dist/api/users/user-search.js').is_file() and 'applyContactFilter' in (root/'dist/api/users/user-search.js').read_text() and (root/'dist/views/partials/user-search.ejs').is_file() and 'user-search-contacts' in (root/'dist/views/partials/user-search.ejs').read_text():
+    print('Already installed. Nothing changed or restarted.',flush=True);return
+   fingerprint=digest(root);stage=None;backup=None;changed=False;swapped=False;restarted=False
+   def interrupted(*_):raise RuntimeError('Installation interrupted')
+   for sig in [signal.SIGINT,signal.SIGTERM,signal.SIGHUP]:signal.signal(sig,interrupted)
+   try:
+    print('Building admin in isolation...',flush=True);stage=stage_build(root,updates,'admin')
+    if digest(root)!=fingerprint:raise RuntimeError('Sources changed during build; nothing published')
+    backup=Path(tempfile.mkdtemp(prefix='.before-admin-contact-filter-',dir=root));backup.chmod(0o700);save(root,updates,backup);permissions(stage/'dist',(root/'dist').stat());pm2('snapshot',backup);pm2('verify',backup)
+    if digest(root)!=fingerprint:raise RuntimeError('Sources changed before publication')
+    changed=True;write_sources(root,updates);os.replace(root/'dist',backup/'dist');swapped=True;os.replace(stage/'dist',root/'dist');restarted=True;pm2('start',backup)
+    for _ in range(20):
+     if admin_healthy():break
+     time.sleep(1)
+    else:raise RuntimeError('Admin did not become ready')
+    print('Installed: '+RELEASE+'. Refresh admin with Ctrl+F5.',flush=True)
+    print('Contact availability filter added to Users. Existing text/role search and pagination preserved. Read-only display; no migration or database writes. Only admin restarted with its existing launcher. Email settings and sending mode unchanged. Backup contains affected source/build, not a database dump.',flush=True)
+    print('Backup: '+str(backup),flush=True)
+   except BaseException:
+    for sig in [signal.SIGINT,signal.SIGTERM,signal.SIGHUP]:signal.signal(sig,signal.SIG_IGN)
+    if changed:restore(root,updates,backup)
+    if swapped:
+     if (root/'dist').exists():shutil.rmtree(root/'dist')
+     os.replace(backup/'dist',root/'dist')
+    if restarted:
+     try:pm2('restore',backup)
+     except Exception:print('Could not restore admin launcher; inspect backup.',file=sys.stderr)
+    if backup:print('Previous admin templates/build restored. Existing records/configuration unchanged.',file=sys.stderr)
+    raise
+   finally:
+    if stage:shutil.rmtree(stage,ignore_errors=True)
+
+
+
+if __name__=='__main__':
+    try:main()
+    except Exception as error:
+        print('Admin contact filter installation stopped: '+(str(error) if isinstance(error,RuntimeError) else type(error).__name__),file=sys.stderr);sys.exit(1)
+
+RM_ADMIN_CONTACT_FILTER
